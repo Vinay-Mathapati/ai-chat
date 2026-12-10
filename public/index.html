@@ -17,9 +17,9 @@ header{display:flex;gap:8px;padding:10px 16px;border-bottom:1px solid var(--line
 #msgs{flex:1;overflow:auto;padding:20px 16px}
 .m{max-width:760px;margin:0 auto 16px;white-space:pre-wrap;word-wrap:break-word}
 .m.user{background:var(--user);padding:10px 14px;border-radius:12px;width:fit-content;margin-left:auto;margin-right:max(0px,calc((100% - 760px)/2))}
-.m.err{color:#c0392b}.empty{text-align:center;color:var(--muted);margin-top:15vh}
+.m.err{color:#c0392b}.empty{text-align:center;color:var(--muted);margin-top:15vh;padding:0 16px}.warn{font-size:13px;margin-top:8px;color:var(--accent)}
 form{display:flex;gap:8px;max-width:760px;width:100%;margin:0 auto;padding:12px 16px 20px}
-textarea{flex:1;resize:none;max-height:160px}
+textarea{flex:1;resize:none;min-height:40px;max-height:160px}
 @media(max-width:700px){aside{display:none}}
 </style></head><body>
 <aside>
@@ -34,27 +34,31 @@ textarea{flex:1;resize:none;max-height:160px}
     <select id="provider"><option value="anthropic">Claude</option><option value="openai">OpenAI</option><option value="gemini">Gemini</option></select>
   </header>
   <div id="msgs"></div>
-  <form id="f"><textarea id="t" rows="1" placeholder="Message… (Enter to send, Shift+Enter for a new line)"></textarea>
+  <form id="f"><textarea id="t" rows="1" placeholder="Message… (Enter to send, Shift+Enter for newline)"></textarea>
     <button type="button" id="mic" title="Voice input">🎤</button><button class="primary" id="go">Send</button></form>
 </main>
 <script>
 const $=(s)=>document.querySelector(s);
 const sid=(()=>{try{let s=localStorage.sid;if(!s)localStorage.sid=s=crypto.randomUUID();return s}catch{return'anon'}})();
-let chats=[],cur=null,ctl=null;
+let chats=[],cur=null,ctl=null,configuredProviders=null;
 try{chats=JSON.parse(localStorage.chats||'[]')}catch{}
 const save=()=>{try{localStorage.chats=JSON.stringify(chats)}catch{}};
-const newChat=()=>{cur={id:crypto.randomUUID(),title:'New chat',persona:'default',messages:[],ts:Date.now()};chats.unshift(cur);render()};
-function render(){
-  $('#persona').value=cur.persona;
+const newChat=()=>{if(ctl)ctl.abort();cur={id:crypto.randomUUID(),title:'New chat',persona:'default',messages:[],ts:Date.now()};chats.unshift(cur);render()};
+function renderList(){
   const q=$('#q').value.toLowerCase();
   $('#list').innerHTML='';
   chats.filter(c=>!q||c.title.toLowerCase().includes(q)||c.messages.some(m=>m.content.toLowerCase().includes(q))).forEach(c=>{
     const d=document.createElement('div');d.className='item'+(c===cur?' on':'');
     d.innerHTML='<span></span><b>✕</b>';d.firstChild.textContent=c.title;
-    d.onclick=e=>{if(e.target.tagName==='B'){chats=chats.filter(x=>x!==c);if(c===cur)chats[0]?cur=chats[0]:newChat();save();render()}else{cur=c;render()}};
+    d.onclick=e=>{if(e.target.tagName==='B'){if(c===cur&&ctl)ctl.abort();chats=chats.filter(x=>x!==c);if(c===cur)chats[0]?cur=chats[0]:newChat();save();render()}else{if(ctl)ctl.abort();cur=c;render()}};
     $('#list').append(d)});
-  $('#msgs').innerHTML=cur.messages.length?'':'<div class="empty">Ask anything to get started.</div>';
-  cur.messages.forEach(m=>add(m.role,m.content));
+}
+function render(){
+  $('#persona').value=cur.persona;
+  renderList();
+  if(cur.messages.length){$('#msgs').innerHTML='';cur.messages.forEach(m=>add(m.role,m.content));return}
+  const notice=Array.isArray(configuredProviders)&&configuredProviders.length===0?'<div class="warn">Backend connected, but no API key is configured on the server yet (OPENAI_API_KEY, ANTHROPIC_API_KEY, or GEMINI_API_KEY).</div>':'';
+  $('#msgs').innerHTML='<div class="empty">Ask anything to get started.'+notice+'</div>';
 }
 function add(role,text,cls=''){const d=document.createElement('div');d.className='m '+role+' '+cls;d.textContent=text;$('#msgs').append(d);$('#msgs').scrollTop=1e9;return d}
 async function stream(body,el){
@@ -78,17 +82,17 @@ async function send(){
   ctl=new AbortController();$('#go').textContent='Stop';
   let failed=false;
   try{const out=await stream({provider:$('#provider').value,persona:cur.persona,messages:cur.messages},el);cur.messages.push({role:'assistant',content:out})}
-  catch(e){if(e.name==='AbortError'){if(el.textContent!=='…')cur.messages.push({role:'assistant',content:el.textContent})}else{failed=true;el.className+=' err';el.textContent='Error: '+e.message;cur.messages.pop();if(!cur.messages.length)cur.title='New chat'}}
-  ctl=null;$('#go').textContent='Send';cur.ts=Date.now();save();if(!failed)render();
+  catch(e){if(e.name==='AbortError'){if(el.textContent!=='…')cur.messages.push({role:'assistant',content:el.textContent});else{cur.messages.pop();if(!cur.messages.length)cur.title='New chat'}}else{failed=true;el.className+=' err';el.textContent='Error: '+e.message;cur.messages.pop();if(!cur.messages.length)cur.title='New chat'}}
+  ctl=null;$('#go').textContent='Send';cur.ts=Date.now();save();if(failed)renderList();else render();
 }
 $('#f').onsubmit=e=>{e.preventDefault();ctl?ctl.abort():send()};
 $('#t').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();send()}};
 $('#t').oninput=e=>{e.target.style.height='auto';e.target.style.height=e.target.scrollHeight+'px'};
-$('#new').onclick=newChat;$('#q').oninput=render;
+$('#new').onclick=newChat;$('#q').oninput=renderList;
 $('#persona').onchange=e=>{cur.persona=e.target.value;save()};
-$('#wipe').onclick=()=>{if(confirm('Delete all saved chats?')){chats=[];save();newChat()}};
+$('#wipe').onclick=()=>{if(confirm('Delete all saved chats?')){if(ctl)ctl.abort();chats=[];save();newChat()}};
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
 if(!SR)$('#mic').hidden=true;else $('#mic').onclick=()=>{const r=new SR();r.interimResults=false;r.onresult=e=>{$('#t').value+=(($('#t').value?' ':'')+e.results[0][0].transcript)};r.start()};
-fetch('/api/providers').then(r=>r.ok?r.json():null).then(d=>{if(d?.configured?.length&&!d.configured.includes($('#provider').value))$('#provider').value=d.configured[0]}).catch(()=>{});
+fetch('/api/providers').then(r=>r.ok?r.json():null).then(d=>{if(!d||!Array.isArray(d.configured))return;configuredProviders=d.configured;if(d.configured.length&&!d.configured.includes($('#provider').value))$('#provider').value=d.configured[0];if(!cur.messages.length)render()}).catch(()=>{});
 cur=chats[0]||null;cur?render():newChat();
 </script></body></html>
