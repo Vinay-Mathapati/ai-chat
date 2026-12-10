@@ -71,14 +71,15 @@ async function stream(body,el){
 }
 async function send(){
   const text=$('#t').value.trim();if(!text||ctl)return;
-  $('#t').value='';if(!cur.messages.length)$('#msgs').innerHTML='';
+  $('#t').value='';$('#t').style.height='auto';if(!cur.messages.length)$('#msgs').innerHTML='';
   cur.persona=$('#persona').value;
   cur.messages.push({role:'user',content:text});if(cur.messages.length===1)cur.title=text.slice(0,40);
   add('user',text);const el=add('assistant','…');
   ctl=new AbortController();$('#go').textContent='Stop';
+  let failed=false;
   try{const out=await stream({provider:$('#provider').value,persona:cur.persona,messages:cur.messages},el);cur.messages.push({role:'assistant',content:out})}
-  catch(e){if(e.name==='AbortError'){if(el.textContent!=='…')cur.messages.push({role:'assistant',content:el.textContent})}else{el.className+=' err';el.textContent=e.message;cur.messages.pop()}}
-  ctl=null;$('#go').textContent='Send';cur.ts=Date.now();save();render();
+  catch(e){if(e.name==='AbortError'){if(el.textContent!=='…')cur.messages.push({role:'assistant',content:el.textContent})}else{failed=true;el.className+=' err';el.textContent='Error: '+e.message;cur.messages.pop();if(!cur.messages.length)cur.title='New chat'}}
+  ctl=null;$('#go').textContent='Send';cur.ts=Date.now();save();if(!failed)render();
 }
 $('#f').onsubmit=e=>{e.preventDefault();ctl?ctl.abort():send()};
 $('#t').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();send()}};
@@ -88,5 +89,6 @@ $('#persona').onchange=e=>{cur.persona=e.target.value;save()};
 $('#wipe').onclick=()=>{if(confirm('Delete all saved chats?')){chats=[];save();newChat()}};
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
 if(!SR)$('#mic').hidden=true;else $('#mic').onclick=()=>{const r=new SR();r.interimResults=false;r.onresult=e=>{$('#t').value+=(($('#t').value?' ':'')+e.results[0][0].transcript)};r.start()};
+fetch('/api/providers').then(r=>r.ok?r.json():null).then(d=>{if(d?.configured?.length&&!d.configured.includes($('#provider').value))$('#provider').value=d.configured[0]}).catch(()=>{});
 cur=chats[0]||null;cur?render():newChat();
 </script></body></html>

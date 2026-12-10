@@ -65,6 +65,11 @@ const providers = {
   },
 };
 
+app.get('/api/providers', (req, res) => {
+  const configured = Object.keys(providers).filter((p) => Boolean(process.env[`${p.toUpperCase()}_API_KEY`]));
+  res.json({ configured });
+});
+
 app.post('/api/chat', ipLimit, sessLimit, async (req, res) => {
   const { provider, persona = 'default', messages } = req.body || {};
   if (!providers[provider]) return res.status(400).json({ error: 'Unknown provider.' });
@@ -87,7 +92,8 @@ app.post('/api/chat', ipLimit, sessLimit, async (req, res) => {
     res.end();
   } catch (e) {
     console.error('chat error:', e.message); // message content is never logged
-    if (!res.headersSent) res.status(502).json({ error: 'The AI provider failed. Try again.' });
+    const detail = /^(openai|anthropic|gemini) \d{3}$/.test(e.message) ? ` (${e.message})` : '';
+    if (!res.headersSent) res.status(502).json({ error: `The AI provider failed${detail}. Try again.` });
     else res.end();
   }
 });
